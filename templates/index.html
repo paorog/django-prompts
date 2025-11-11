@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Django Prompts Demo</title>
+  <style>
+    body { 
+      font-family: system-ui, -apple-system, sans-serif; 
+      margin: 20px; 
+      max-width: 900px; 
+    }
+
+    h1 { 
+      margin-bottom: 0; 
+    }
+    
+    small { 
+      color: #666; 
+    }
+
+    section { 
+      border: 1px solid #ddd; 
+      padding: 16px; 
+      border-radius: 8px; 
+      margin: 16px 0; 
+    }
+
+    label { 
+      display: block; 
+      margin: 8px 0 4px; 
+      font-weight: 600; 
+    }
+
+    input, textarea { 
+      width: 100%; 
+      padding: 8px; 
+    }
+
+    button { 
+      padding: 8px 12px; 
+      margin-top: 8px; 
+    }
+
+    pre { 
+      background: #f7f7f7; 
+      padding: 12px; 
+      border-radius: 6px; 
+      overflow: auto; 
+    }
+
+    .row { 
+      display: grid; 
+      grid-template-columns: 1fr 1fr; 
+      gap: 16px; 
+    }
+
+    code { 
+      background: #eee; 
+      padding: 2px 4px; 
+      border-radius: 4px; 
+    }
+    
+  </style>
+</head>
+<body>
+  <h1>Prompts Service</h1>
+  <small>JWT auth, throttled prompt creation, similarity search, websockets</small>
+
+  <section>
+    <h2>Health</h2>
+    <button onclick="checkHealth()">GET /health</button>
+    <pre id="healthOut"></pre>
+  </section>
+
+  <section>
+    <h2>Auth</h2>
+    <div class="row">
+      <div>
+        <h3>Register</h3>
+        <label>Username</label>
+        <input id="regUser" />
+        <label>Password</label>
+        <input id="regPass" type="password" />
+        <button onclick="registerUser()">POST /api/auth/register</button>
+        <pre id="regOut"></pre>
+      </div>
+      <div>
+        <h3>Login</h3>
+        <label>Username</label>
+        <input id="loginUser" />
+        <label>Password</label>
+        <input id="loginPass" type="password" />
+        <button onclick="loginUser()">POST /api/auth/token</button>
+        <pre id="loginOut"></pre>
+        <div>Token: <code id="tokenDisplay"></code></div>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Prompts</h2>
+    <label>Prompt text</label>
+    <textarea id="promptText" rows="4"></textarea>
+
+    <label>Send via WebSocket?</label>
+    <input type="checkbox" id="sendWsChk" />
+
+    <label>Channel name (for websocket)</label>
+    <input id="channelName" placeholder="e.g. demo1" />
+
+    <button onclick="createPrompt()">POST /api/prompts</button>
+    <pre id="promptOut"></pre>
+  </section>
+
+  <section>
+    <h2>Similar Prompts</h2>
+    <label>Query</label>
+    <input id="simQuery" />
+    <label>Top K</label>
+    <input id="simK" value="5" />
+    <button onclick="getSimilar()">GET /api/prompts/similar</button>
+    <pre id="simOut"></pre>
+  </section>
+
+  <section>
+    <h2>WebSocket</h2>
+    <label>Channel to connect</label>
+    <input id="wsChannel" placeholder="e.g. demo1" />
+    <button onclick="connectWs()">Connect ws://.../ws/stream/&lt;channel&gt;/</button>
+    <pre id="wsOut"></pre>
+  </section>
+
+  <script>
+    let accessToken = null;
+    let ws = null;
+
+    function setToken(tok) {
+      accessToken = tok;
+      document.getElementById('tokenDisplay').textContent = tok || '';
+    }
+
+    async function checkHealth() {
+      const res = await fetch('/health/');
+      document.getElementById('healthOut').textContent = JSON.stringify(await res.json(), null, 2);
+    }
+
+    async function registerUser() {
+      const username = document.getElementById('regUser').value;
+      const password = document.getElementById('regPass').value;
+      const res = await fetch('/api/auth/register', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username, password })
+      });
+      document.getElementById('regOut').textContent = JSON.stringify(await res.json(), null, 2);
+    }
+
+    async function loginUser() {
+      const username = document.getElementById('loginUser').value;
+      const password = document.getElementById('loginPass').value;
+      const res = await fetch('/api/auth/token/', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username, password })
+      });
+      const data = await res.json();
+      document.getElementById('loginOut').textContent = JSON.stringify(data, null, 2);
+      setToken(data.access || null);
+    }
+
+    async function createPrompt() {
+      const prompt_text = document.getElementById('promptText').value;
+      const send_via_ws = document.getElementById('sendWsChk').checked;
+      const channel = document.getElementById('channelName').value;
+      const res = await fetch('/api/prompts', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': accessToken ? `Bearer ${accessToken}` : ''
+        },
+        body: JSON.stringify({ prompt_text, send_via_ws, channel })
+      });
+      const data = await res.json();
+      document.getElementById('promptOut').textContent = JSON.stringify(data, null, 2);
+    }
+
+    async function getSimilar() {
+      const prompt = document.getElementById('simQuery').value;
+      const k = document.getElementById('simK').value;
+      const url = `/api/prompts/similar?prompt=${encodeURIComponent(prompt)}&k=${encodeURIComponent(k)}`;
+      const res = await fetch(url, {
+        headers: { 'Authorization': accessToken ? `Bearer ${accessToken}` : '' }
+      });
+      const data = await res.json();
+      document.getElementById('simOut').textContent = JSON.stringify(data, null, 2);
+    }
+
+    function connectWs() {
+      const ch = document.getElementById('wsChannel').value;
+      if (!ch) { alert('Enter channel'); return; }
+      const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+      const url = `${proto}://${location.host}/ws/stream/${encodeURIComponent(ch)}/`;
+      ws = new WebSocket(url);
+      ws.onopen = () => {
+        document.getElementById('wsOut').textContent += `\n[open] ${url}`;
+      };
+      ws.onmessage = (ev) => {
+        document.getElementById('wsOut').textContent += `\n[message] ${ev.data}`;
+      };
+      ws.onclose = () => {
+        document.getElementById('wsOut').textContent += `\n[close]`;
+      };
+      ws.onerror = (e) => {
+        document.getElementById('wsOut').textContent += `\n[error]`;
+      };
+    }
+  </script>
+</body>
+</html>
